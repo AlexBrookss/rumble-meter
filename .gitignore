@@ -1,0 +1,9 @@
+# Rust build output
+/target
+/harness/target
+
+# local packages copied for testing
+/dist
+
+# runtime files written by the mod
+*.log
