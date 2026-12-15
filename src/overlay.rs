@@ -58,6 +58,7 @@ struct State {
     force_until: u64,
     last_active: u64,
     last_raise: u64,
+    hook_at: u64,
     debug_at: u64,
     disp: [f32; 2],
     peak: [f32; 2],
@@ -88,6 +89,7 @@ pub unsafe fn run(cfg: Config) {
         force_until: 0,
         last_active: 0,
         last_raise: 0,
+        hook_at: 0,
         debug_at: 0,
         disp: [0.0; 2],
         peak: [0.0; 2],
@@ -196,6 +198,17 @@ unsafe fn frame(st: &mut State) {
         util::log(if st.on { "meter on" } else { "meter off" });
     }
     st.last_key = down;
+
+    // A host that rebuilds its import table after the mods are loaded would
+    // silently unhook us; put the hook back when that happens.
+    if now.saturating_sub(st.hook_at) >= 1000 {
+        st.hook_at = now;
+        if crate::hook::SLOT.load(Ordering::Relaxed) != 0 && !crate::hook::intact() {
+            if crate::hook::repatch() {
+                util::log("hook: import slot was rewritten, patched it again");
+            }
+        }
+    }
 
     let raw = [LOW.load(Ordering::Relaxed), HIGH.load(Ordering::Relaxed)];
     for i in 0..2 {

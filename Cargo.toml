@@ -1,6 +1,6 @@
 [package]
 name = "rumble-meter"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 publish = false
 description = "See your controller's rumble on screen (overlay mod for MiniXS / larp)"
@@ -22,7 +22,9 @@ windows-sys = { version = "=0.61.2", features = [
 ] }
 
 [profile.release]
-panic = "abort"
+# Unwind, not abort: a panic in the overlay thread is caught and logged instead
+# of taking the whole host (the game) down with it.
+panic = "unwind"
 opt-level = "s"
 lto = true
 codegen-units = 1

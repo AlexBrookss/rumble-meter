@@ -8,7 +8,7 @@
 //! import by ordinal works as well as one by name.
 
 use std::ffi::c_void;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use windows_sys::Win32::Foundation::{FARPROC, HMODULE};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -36,6 +36,9 @@ type RtlImageDirectoryEntryToData =
 
 const PAGE_READWRITE: u32 = 0x04;
 const IMAGE_DIRECTORY_ENTRY_IMPORT: u32 = 1;
+
+/// Where the host's `XInputSetState` import was patched, 0 while unpatched.
+pub static SLOT: AtomicUsize = AtomicUsize::new(0);
 
 /// Replaces the host's import-table entry and returns where it was patched.
 pub unsafe fn install(host: HMODULE) -> Result<usize, &'static str> {
@@ -112,6 +115,7 @@ pub unsafe fn install(host: HMODULE) -> Result<usize, &'static str> {
             *slot = hooked as *const () as usize;
             let mut restored = 0u32;
             VirtualProtect(slot as *const c_void, std::mem::size_of::<usize>(), old, &mut restored);
+            SLOT.store(slot as usize, Ordering::SeqCst);
             return Ok(slot as usize);
         }
     }
@@ -121,6 +125,35 @@ pub unsafe fn install(host: HMODULE) -> Result<usize, &'static str> {
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// True while the patched slot still points at us.
+pub unsafe fn intact() -> bool {
+    let slot = SLOT.load(Ordering::Relaxed) as *const usize;
+    !slot.is_null() && *slot == hooked as *const () as usize
+}
+
+/// Writes our function back into the slot, for hosts that rebuild the import
+/// table after the mods are loaded. Returns false when there was nothing to do.
+pub unsafe fn repatch() -> bool {
+    let slot = SLOT.load(Ordering::Relaxed) as *mut usize;
+    if slot.is_null() {
+        return false;
+    }
+    let mut old = 0u32;
+    if VirtualProtect(
+        slot as *const c_void,
+        std::mem::size_of::<usize>(),
+        PAGE_READWRITE,
+        &mut old,
+    ) == 0
+    {
+        return false;
+    }
+    *slot = hooked as *const () as usize;
+    let mut restored = 0u32;
+    VirtualProtect(slot as *const c_void, std::mem::size_of::<usize>(), old, &mut restored);
+    true
 }
 
 /// The host's `XInputSetState`, with the values noted down first.

@@ -52,7 +52,12 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *
 }
 
 unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
-    start();
+    // Never let a fault in here reach the host: unwinding out of a thread that
+    // Windows started, or aborting on a panic, would end the game instead.
+    std::panic::set_hook(Box::new(|info| {
+        util::log(&format!("panic: {info}"));
+    }));
+    let _ = std::panic::catch_unwind(|| start());
     0
 }
 
@@ -82,11 +87,22 @@ fn start() {
         return;
     }
 
-    match unsafe { hook::install(host) } {
+    // `xinput1_4.dll` may not be loaded yet while the host is still mapping the
+    // title, so try again for a while instead of giving up on the first miss.
+    let mut installed = Err("not tried");
+    for attempt in 0..40 {
+        if attempt > 0 {
+            util::sleep_ms(250);
+        }
+        installed = unsafe { hook::install(host) };
+        if installed.is_ok() {
+            break;
+        }
+    }
+    match installed {
         Ok(slot) => util::log(&format!("hook installed: XInputSetState IAT slot {slot:#x}")),
         Err(why) => {
             util::log(&format!("hook not installed: {why}"));
-            return;
         }
     }
 
