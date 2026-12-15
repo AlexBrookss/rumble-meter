@@ -15,9 +15,10 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetSystemMetrics,
-    GetWindowThreadProcessId, LoadCursorW, MSG, PeekMessageW, PostQuitMessage, RegisterClassExW,
-    IsWindowVisible,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows, GetClientRect,
+    GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
+    IsWindow, IsWindowVisible, LoadCursorW, MSG, PeekMessageW, PostQuitMessage, RegisterClassExW,
+    GWL_EXSTYLE,
     SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TranslateMessage, WNDCLASSEXW, HWND_TOPMOST,
     LWA_ALPHA, PM_REMOVE, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
     SW_SHOWNOACTIVATE,
@@ -28,6 +29,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::config::Config;
 use crate::util;
 use crate::{HIGH, LOW};
+use windows_sys::core::BOOL;
 
 const HIST: usize = 192;
 
@@ -69,6 +71,14 @@ struct State {
     font_normal: HFONT,
     brush: [HBRUSH; 6],
     pen_hist: windows_sys::Win32::Graphics::Gdi::HPEN,
+    /// The meter appears only once the host has taken its own window (see run).
+    armed: bool,
+    warned: bool,
+    game: HWND,
+    game_title: String,
+    arm_at: u64,
+    safe_at: u64,
+    check_at: u64,
 }
 
 pub unsafe fn run(cfg: Config) {
@@ -100,7 +110,43 @@ pub unsafe fn run(cfg: Config) {
         font_normal: std::ptr::null_mut(),
         brush: [std::ptr::null_mut(); 6],
         pen_hist: std::ptr::null_mut(),
+        armed: false,
+        warned: false,
+        game: std::ptr::null_mut(),
+        game_title: String::new(),
+        arm_at: 0,
+        safe_at: 0,
+        check_at: 0,
     });
+
+    // The host takes the first visible top-level window of the process as the
+    // window it renders into. A meter that is already on screen at that moment
+    // wins that race and the game is drawn into the meter's 360x130 box in the
+    // corner instead of its own window. So wait for the game's own window to
+    // exist before creating ours, and keep ours hidden until the host has
+    // clearly taken that window (it writes its frame counter into the title).
+    let mut game = std::ptr::null_mut();
+    for _ in 0..240 {
+        game = game_window(std::ptr::null_mut());
+        if !game.is_null() {
+            break;
+        }
+        util::sleep_ms(250);
+    }
+    let game_seen = util::ticks();
+    let game_title = window_title(game);
+    st.game = game;
+    st.game_title = game_title;
+    st.arm_at = game_seen + 15000;
+    st.safe_at = game_seen + 1500;
+    util::log(&format!(
+        "overlay: game window {game:p} ({}), waiting for the host to take it",
+        if st.game.is_null() {
+            "not found".to_string()
+        } else {
+            format!("{:?}", st.game_title)
+        }
+    ));
 
     let instance = GetModuleHandleW(std::ptr::null());
     let class = wide("RumbleMeterOverlay");
@@ -152,10 +198,7 @@ pub unsafe fn run(cfg: Config) {
 
     SetLayeredWindowAttributes(hwnd, 0, st.cfg.alpha, LWA_ALPHA);
     place(st);
-    if st.on && !st.cfg.auto {
-        show(st, true);
-    }
-    util::log("overlay ready");
+    util::log("overlay ready, hidden until the host has taken its window");
 
     loop {
         let mut msg: MSG = std::mem::zeroed();
@@ -250,7 +293,41 @@ unsafe fn frame(st: &mut State) {
         ));
     }
 
-    let want = st.on
+    // Until the host has taken its window, stay out of the way: a visible
+    // top-level window of the process is exactly what it looks for.
+    if now.saturating_sub(st.check_at) >= 500 {
+        st.check_at = now;
+        if !st.armed {
+            // A host that rebuilds its window leaves us with a stale handle.
+            if !st.game.is_null() && IsWindow(st.game) == 0 {
+                st.game = game_window(st.hwnd);
+                st.game_title = window_title(st.game);
+                st.safe_at = now + 1500;
+                st.arm_at = now + 15000;
+            }
+            if !st.game.is_null()
+                && now >= st.safe_at
+                && window_title(st.game) != st.game_title
+            {
+                st.armed = true;
+                util::log("overlay: the host took the game window; meter is live");
+            }
+        } else if !st.warned && window_title(st.hwnd) != "Rumble Meter" {
+            // The host appended its own text to our title: it took the meter
+            // as its window and the game is drawn into this box.
+            st.warned = true;
+            util::log(
+                "overlay: the host took the meter's window instead of its own; restart the game",
+            );
+        }
+    }
+    if !st.armed && now >= st.arm_at {
+        st.armed = true;
+        util::log("overlay: the game window title never changed; meter is live anyway");
+    }
+
+    let want = st.armed
+        && st.on
         && (st.cfg.any_window || foreground_is_ours())
         && if st.cfg.auto { active || forced } else { true };
 
@@ -283,6 +360,65 @@ unsafe fn foreground_is_ours() -> bool {
     let mut pid = 0u32;
     GetWindowThreadProcessId(foreground, &mut pid);
     pid == std::process::id()
+}
+
+struct Search {
+    pid: u32,
+    skip: HWND,
+    found: HWND,
+    area: i64,
+}
+
+unsafe extern "system" fn search_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let search = &mut *(lparam as *mut Search);
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid != search.pid || hwnd == search.skip || IsWindowVisible(hwnd) == 0 {
+        return 1;
+    }
+    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+    if (style & WS_EX_TOOLWINDOW) != 0 {
+        return 1;
+    }
+    let mut client: RECT = std::mem::zeroed();
+    if GetClientRect(hwnd, &mut client) == 0 {
+        return 1;
+    }
+    let (width, height) = (client.right - client.left, client.bottom - client.top);
+    if width < 640 || height < 360 {
+        return 1;
+    }
+    let area = width as i64 * height as i64;
+    if area > search.area {
+        search.area = area;
+        search.found = hwnd;
+    }
+    1
+}
+
+/// The biggest visible window of this process that is not a tool window, which
+/// is the game's own window rather than a message-only helper.
+unsafe fn game_window(skip: HWND) -> HWND {
+    let mut search = Search {
+        pid: std::process::id(),
+        skip,
+        found: std::ptr::null_mut(),
+        area: 0,
+    };
+    EnumWindows(Some(search_window), &mut search as *mut Search as LPARAM);
+    search.found
+}
+
+unsafe fn window_title(hwnd: HWND) -> String {
+    if hwnd.is_null() {
+        return String::new();
+    }
+    let mut buf = [0u16; 512];
+    let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+    if len <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..len as usize])
 }
 
 unsafe fn show(st: &mut State, on: bool) {

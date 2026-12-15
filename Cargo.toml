@@ -1,6 +1,6 @@
 [package]
 name = "rumble-meter"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 publish = false
 description = "See your controller's rumble on screen (overlay mod for MiniXS / larp)"

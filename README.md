@@ -132,6 +132,7 @@ Open `rumble-meter.log` in the mods folder after starting the game.
 | `hook installed: XInputSetState IAT slot ...` | Working. The meter should be visible. |
 | `hook not installed: xinput1_4.dll is not loaded` | MiniXS is using a different controller path (e.g. SDL/DualSense). |
 | `hook not installed: no IAT slot points at XInputSetState` | The host does not import that function the expected way. |
+| `overlay: the host took the meter's window instead of its own; restart the game` | The host drew the game into the meter's window. Restart the game. |
 | `disabled: enabled = off` | Set `enabled = on` in the ini. |
 
 The meter needs a game restart after any DLL or ini change.
