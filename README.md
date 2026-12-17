@@ -41,7 +41,7 @@ The names **LOW** and **HIGH** come from the XInput/Xbox documentation: "low fre
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit.
+- Windows 10 or 11, 64-bit, or Vodka on Linux through Proton/Wine.
 - **Host:** MiniXS (larp) 2.2.x or Vodka.
 - The game set to **borderless or windowed** mode. The overlay is a normal window and cannot draw over exclusive fullscreen.
 - An Xbox-compatible controller is optional. The meter reads the title's GameInput rumble requests before the host sends or drops them, so it works without a connected controller.
@@ -52,6 +52,7 @@ The names **LOW** and **HIGH** come from the XInput/Xbox documentation: "low fre
 2. Copy `rumble-meter.dll` into your host's mods folder:
    - **MiniXS:** `%LOCALAPPDATA%\larp\mods` (create it if it does not exist). `<MiniXS folder>\mods` and the mods folder next to the launcher also work.
    - **Vodka:** the `mods` folder beside `vodka.exe` (or the folder set in `LARP_MODS_DIR`).
+   - **Vodka on Linux (Proton/Wine):** the same `mods` folder beside `vodka.exe` inside the extracted Linux package. Use the same Windows `rumble-meter.dll`; no separate Linux build is needed.
 3. Start the host and the game.
 
 The meter appears in the bottom-right corner of the game window. Press **F9** to hide or show it.
@@ -73,6 +74,12 @@ On first start the mod writes `rumble-meter.ini` next to the DLL. The log is wri
 The hotkey is configurable. In the default `toggle` mode the meter stays on screen until you press the key again. In `auto` mode it only appears while the pad is rumbling and disappears about a second after the rumble stops; the key then switches the whole meter on and off.
 
 The meter is click-through, never steals focus, and hides itself when you switch to another program (unless `any_window = on`).
+
+## Linux (Vodka with Proton/Wine)
+
+Vodka's Linux package runs the Windows `vodka.exe` through Proton (umu-launcher) or Wine, so Rumble Meter remains a Windows DLL loaded by the same mod loader. Copy `rumble-meter.dll` into the `mods` folder beside `vodka.exe` in the extracted `vodka` directory (or set `LARP_MODS_DIR` to that folder). The ini and log are written next to the DLL in the same folder.
+
+The GameInput vtable hook, overlay drawing, click-through and F9 toggle were verified under Wine 11.0. Rendering over Proton/XWayland and Steam Deck/gamescope depends on the desktop compositor and window manager; keep the game in borderless/windowed mode. If the meter stays hidden while the game is focused, set `any_window = on` in `rumble-meter.ini`. The log records the Wine version (`wine: ...`) when running under Wine or Proton.
 
 ## Configuration
 
@@ -133,6 +140,7 @@ Open `rumble-meter.log` in the mods folder after starting the game.
 | Log line | Meaning |
 | --- | --- |
 | `gameinput hook installed: device vtable ...` | Working. The meter should be visible and works without a controller. |
+| `wine: ...` | Running under Wine/Proton (normal on Vodka Linux). |
 | `first rumble call (GameInput): ...` | The title's rumble requests are being seen. |
 | `gameinput hook not installed: ...` | The GameInput vtable was not found; the mod falls back to the `XInputSetState` hook. |
 | `hook installed: XInputSetState IAT slot ...` | Fallback working (needs a connected controller). |

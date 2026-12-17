@@ -94,6 +94,9 @@ fn start() {
         std::process::id(),
         dir.display()
     ));
+    if let Some(version) = util::wine_version() {
+        util::log(&format!("wine: {version}"));
+    }
 
     if !cfg.enabled {
         util::log("disabled: enabled = off in rumble-meter.ini");

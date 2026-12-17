@@ -7,8 +7,8 @@ use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::HMODULE;
 use windows_sys::Win32::System::LibraryLoader::{
-    GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleFileNameW, GetModuleHandleExW, GetModuleHandleW, GetProcAddress,
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
 };
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::Sleep;
@@ -45,6 +45,29 @@ pub fn log(line: &str) {
                 let _ = file.flush();
             }
         }
+    }
+}
+
+/// Version reported by Wine's `ntdll!wine_get_version`, if this process is
+/// running under Wine or Proton. Used only for the startup log.
+pub fn wine_version() -> Option<String> {
+    unsafe {
+        let name: Vec<u16> = "ntdll.dll".encode_utf16().chain(std::iter::once(0)).collect();
+        let ntdll = GetModuleHandleW(name.as_ptr());
+        if ntdll.is_null() {
+            return None;
+        }
+        let proc = GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast())?;
+        let version: unsafe extern "C" fn() -> *const u8 = std::mem::transmute(proc);
+        let ptr = version();
+        if ptr.is_null() {
+            return None;
+        }
+        let mut len = 0usize;
+        while len < 128 && *ptr.add(len) != 0 {
+            len += 1;
+        }
+        Some(String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned())
     }
 }
 

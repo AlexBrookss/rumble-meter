@@ -1,27 +1,28 @@
-Rumble Meter 1.0.3 makes the meter work without a controller connected and adds
-Vodka compatibility alongside MiniXS (larp).
+Rumble Meter 1.0.4 adds Linux support for Vodka running through Proton/Wine.
 
-The previous release hooked `XInputSetState`, which the host does not call when
-no controller is connected (or when a pad is driven directly over HID). Rumble
-Meter now hooks the host's GameInput device `SetRumbleState` method instead:
+Vodka on Linux launches the same Windows `vodka.exe` under Proton
+(umu-launcher) or Wine, so Rumble Meter remains the same Windows DLL loaded by
+Vodka's native mod loader — there is no separate Linux build to install:
 
-- finds the GameInput input/device vtable pair in the host image at runtime —
-  no fixed offset, host version or hard-coded address;
-- records the title's low/high motor (and trigger) values before the host
-  filters or drops the request, then forwards the call unchanged;
-- works with MiniXS (larp) and Vodka, with or without a controller;
-- keeps the old `XInputSetState` IAT hook as a fallback if the GameInput
-  vtable pair is not found.
+- copy `rumble-meter.dll` into the `mods` folder beside `vodka.exe` in the
+  extracted Linux package (or point `LARP_MODS_DIR` at that folder);
+- the GameInput runtime vtable hook, overlay rendering, click-through and F9
+  toggle were verified under Wine 11.0;
+- `rumble-meter.log` now records the detected Wine version (`wine: ...`) to
+  help diagnose Proton/Wine setups;
+- the README has a Linux section with install and troubleshooting notes
+  (including `any_window = on` if a compositor hides the overlay).
 
-Also in this release:
+Also included from 1.0.3:
 
-- `rumble-meter.log` now names the active hook and the first rumble call's
-  source (`GameInput` or `XInput`);
-- the README documents installation for both hosts, the new hook and its
-  troubleshooting log lines.
+- runtime GameInput device `SetRumbleState` hook, so the meter works with no
+  controller connected and with pads driven directly over HID;
+- support for both MiniXS (larp) and Vodka on Windows;
+- the old `XInputSetState` IAT hook kept as a fallback.
 
 **Install:** copy `rumble-meter.dll` into `%LOCALAPPDATA%\larp\mods` for
-MiniXS, or into the `mods` folder beside `vodka.exe` for Vodka, then start the
-game. On first launch the mod writes `rumble-meter.ini` next to the DLL.
+MiniXS, or into the `mods` folder beside `vodka.exe` for Vodka on Windows or
+Linux, then start the game. On first launch the mod writes `rumble-meter.ini`
+next to the DLL.
 
 See the README for configuration, `auto` mode and limitations.
