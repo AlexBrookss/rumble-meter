@@ -251,6 +251,9 @@ unsafe fn frame(st: &mut State) {
                 util::log("hook: import slot was rewritten, patched it again");
             }
         }
+        if crate::gameinput::repatch() {
+            util::log("gameinput hook: device vtable slot was rewritten, patched it again");
+        }
     }
 
     let raw = [LOW.load(Ordering::Relaxed), HIGH.load(Ordering::Relaxed)];

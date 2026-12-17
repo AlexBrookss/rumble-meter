@@ -14,7 +14,7 @@ use windows_sys::Win32::Foundation::{FARPROC, HMODULE};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Memory::VirtualProtect;
 
-use crate::{CALLS, HIGH, LAST_CALL, LOW, ORIGINAL};
+use crate::ORIGINAL;
 
 #[repr(C)]
 pub struct XInputVibration {
@@ -156,18 +156,13 @@ pub unsafe fn repatch() -> bool {
     true
 }
 
-/// The host's `XInputSetState`, with the values noted down first.
+/// The host's `XInputSetState`, with the values noted down first unless the
+/// GameInput hook is already seeing the title's requests.
 unsafe extern "system" fn hooked(index: u32, vibration: *const XInputVibration) -> u32 {
-    if !vibration.is_null() {
+    if !vibration.is_null() && !crate::gameinput::seen() {
         let left = (*vibration).left;
         let right = (*vibration).right;
-        LOW.store(left, Ordering::Relaxed);
-        HIGH.store(right, Ordering::Relaxed);
-        LAST_CALL.store(crate::util::ticks(), Ordering::Relaxed);
-        let count = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
-        if count == 1 {
-            crate::util::log(&format!("first rumble call: left={left} right={right} slot={index}"));
-        }
+        crate::record_rumble(left, right, "XInput", None);
     }
 
     let original = ORIGINAL.load(Ordering::Relaxed);

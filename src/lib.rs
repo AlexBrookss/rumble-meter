@@ -11,12 +11,13 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
 mod config;
+mod gameinput;
 mod hook;
 mod overlay;
 mod util;
 
 use core::ffi::c_void;
-use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
 
 use windows_sys::Win32::Foundation::{HMODULE, TRUE};
 use windows_sys::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleHandleW};
@@ -33,6 +34,24 @@ pub static LAST_CALL: AtomicU64 = AtomicU64::new(0);
 pub static CALLS: AtomicU64 = AtomicU64::new(0);
 /// The host's own `XInputSetState`.
 pub static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+
+/// Notes the latest rumble request seen by either hook and logs the first one.
+pub fn record_rumble(left: u16, right: u16, source: &str, triggers: Option<(f32, f32)>) {
+    LOW.store(left, Ordering::Relaxed);
+    HIGH.store(right, Ordering::Relaxed);
+    LAST_CALL.store(util::ticks(), Ordering::Relaxed);
+    let count = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    if count == 1 {
+        match triggers {
+            Some((left_trigger, right_trigger)) => util::log(&format!(
+                "first rumble call ({source}): low={left} high={right} triggers={left_trigger:.2}/{right_trigger:.2}"
+            )),
+            None => util::log(&format!(
+                "first rumble call ({source}): low={left} high={right}"
+            )),
+        }
+    }
+}
 
 #[no_mangle]
 pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> BOOL {
@@ -87,6 +106,18 @@ fn start() {
         return;
     }
 
+    // The title's rumble always reaches the host's GameInput device vtable,
+    // connected pad or not; hook that first so it works with no controller.
+    match unsafe { gameinput::install(host) } {
+        Ok(info) => util::log(&format!(
+            "gameinput hook installed: device vtable {:#x}, set_rumble {:#x} ({} candidates scanned)",
+            info.vtable, info.original, info.candidates
+        )),
+        Err(why) => util::log(&format!("gameinput hook not installed: {why}")),
+    }
+
+    // Keep the XInput IAT hook as a fallback for hosts whose GameInput table
+    // is not found; once a GameInput call is seen the fallback stays quiet.
     // `xinput1_4.dll` may not be loaded yet while the host is still mapping the
     // title, so try again for a while instead of giving up on the first miss.
     let mut installed = Err("not tried");

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 const DEFAULT_INI: &str = "\
-; rumble-meter - shows the game's rumble on screen (mod for MiniXS / larp)
+; rumble-meter - shows the game's rumble on screen (mod for MiniXS / larp and Vodka)
 ; Changes apply the next time the game starts.
 
 ; enabled = off turns the mod off without removing the DLL.

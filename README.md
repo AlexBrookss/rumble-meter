@@ -2,9 +2,9 @@
 
 **See your controller's rumble on screen.**
 
-Rumble Meter is a tiny overlay mod for **MiniXS (larp)** that draws the game's controller vibration in the corner of the screen: two motor bars, live percentages, a peak marker and the last couple of seconds of history.
+Rumble Meter is a tiny overlay mod for **MiniXS (larp)** and **Vodka** that draws the game's controller vibration in the corner of the screen: two motor bars, live percentages, a peak marker and the last couple of seconds of history.
 
-It was built for **MiniXS 2.2.1** and works with any game that MiniXS sends to an Xbox controller.
+It works with any game the host sends to a controller.
 
 ![The Rumble Meter overlay](docs/screenshot.png)
 
@@ -42,22 +42,21 @@ The names **LOW** and **HIGH** come from the XInput/Xbox documentation: "low fre
 ## Requirements
 
 - Windows 10 or 11, 64-bit.
-- MiniXS (larp) 2.2.x.
+- **Host:** MiniXS (larp) 2.2.x or Vodka.
 - The game set to **borderless or windowed** mode. The overlay is a normal window and cannot draw over exclusive fullscreen.
-- An Xbox-compatible controller is optional. The meter reads what the game requests, so it works without one.
+- An Xbox-compatible controller is optional. The meter reads the title's GameInput rumble requests before the host sends or drops them, so it works without a connected controller.
 
 ## Installation
 
 1. Download `rumble-meter.dll` from the [Releases](../../releases) page.
-2. Create the folder `%LOCALAPPDATA%\larp\mods` if it does not exist.
-3. Copy `rumble-meter.dll` into that folder.
-4. Start MiniXS and the game.
+2. Copy `rumble-meter.dll` into your host's mods folder:
+   - **MiniXS:** `%LOCALAPPDATA%\larp\mods` (create it if it does not exist). `<MiniXS folder>\mods` and the mods folder next to the launcher also work.
+   - **Vodka:** the `mods` folder beside `vodka.exe` (or the folder set in `LARP_MODS_DIR`).
+3. Start the host and the game.
 
 The meter appears in the bottom-right corner of the game window. Press **F9** to hide or show it.
 
 On first start the mod writes `rumble-meter.ini` next to the DLL. The log is written to `rumble-meter.log` in the same folder.
-
-MiniXS loads mods from several places, so the DLL also works from `<MiniXS folder>\mods` or the mods folder next to the launcher. `%LOCALAPPDATA%\larp\mods` is the recommended one.
 
 ### Updating or uninstalling
 
@@ -77,7 +76,7 @@ The meter is click-through, never steals focus, and hides itself when you switch
 
 ## Configuration
 
-Edit `%LOCALAPPDATA%\larp\mods\rumble-meter.ini` and restart the game. Every option is optional; unknown lines are ignored.
+Edit `rumble-meter.ini` next to the DLL (for MiniXS: `%LOCALAPPDATA%\larp\mods\rumble-meter.ini`; for Vodka: the `mods` folder beside `vodka.exe`) and restart the game. Every option is optional; unknown lines are ignored.
 
 ```ini
 ; off disables the mod without removing the DLL
@@ -109,19 +108,23 @@ debug = off
 
 ## How it works
 
-MiniXS receives the game's rumble requests and passes them to Windows with `XInputSetState`. Rumble Meter loads inside the MiniXS process (like any other MiniXS mod) and replaces that one import with its own tiny wrapper. The wrapper notes the two motor values, forwards the call unchanged, and the overlay paints them on screen.
+MiniXS (larp) and Vodka expose Xbox GameInput through their built-in `gameinput.dll` layer. The title sends every rumble request to the GameInput device's `SetRumbleState` method (the device COM vtable's `0x50` slot, `set_rumble` in the host source).
+
+Rumble Meter loads inside the host process (like any other native mod) and finds the GameInput input/device vtable pair in the host image at runtime — no fixed host version, address or offset is assumed. It replaces the device vtable's `SetRumbleState` slot with its own wrapper, notes the two motor values (and trigger levels), then forwards the call unchanged. The host still decides whether and how to vibrate a real pad.
+
+Because the wrapper runs before the host filters or forwards the request, the bars work with **no controller connected** (keyboard/mouse play with the host's stand-in gamepad) and for pads the host drives directly over HID. If the GameInput vtable pair cannot be found, the mod falls back to the previous `XInputSetState` IAT hook.
 
 - No game files are modified.
 - The game keeps vibrating exactly as before; the hook only observes.
-- If the host does not use the XInput path, the mod logs why and stays out of the way.
+- The host is not patched on disk; everything is found and applied in memory at startup.
 
 ## Limitations
 
 - **Exclusive fullscreen:** the overlay cannot appear there. Use borderless/windowed.
-- **XInput only:** DualSense pads that MiniXS drives directly over HID (adaptive triggers, HID rumble) bypass `XInputSetState` and are not shown.
-- **Grip motors only:** the two bars are the left and right grip motors. Trigger/impulse-trigger motors are not part of this signal.
+- **GameInput only on the main path:** the mod reads the title's GameInput rumble requests. A host path that bypasses GameInput can only be seen by the fallback `XInputSetState` hook, which needs a connected pad.
+- **Grip motors only:** the two bars are the left and right grip motors. Trigger levels are seen in the log, but trigger/impulse-trigger motors are not part of this signal.
 - **Requested values, not measured values:** the meter shows what the game asks the pad to do. Actual pad strength can differ slightly.
-- **MiniXS specific:** the DLL expects the MiniXS mod loader and its XInput path.
+- **Host specific:** expects the MiniXS/larp/Vodka native mod loader and their GameInput layer.
 
 ## Troubleshooting
 
@@ -129,8 +132,11 @@ Open `rumble-meter.log` in the mods folder after starting the game.
 
 | Log line | Meaning |
 | --- | --- |
-| `hook installed: XInputSetState IAT slot ...` | Working. The meter should be visible. |
-| `hook not installed: xinput1_4.dll is not loaded` | MiniXS is using a different controller path (e.g. SDL/DualSense). |
+| `gameinput hook installed: device vtable ...` | Working. The meter should be visible and works without a controller. |
+| `first rumble call (GameInput): ...` | The title's rumble requests are being seen. |
+| `gameinput hook not installed: ...` | The GameInput vtable was not found; the mod falls back to the `XInputSetState` hook. |
+| `hook installed: XInputSetState IAT slot ...` | Fallback working (needs a connected controller). |
+| `hook not installed: xinput1_4.dll is not loaded` | Neither hook is active; the host is using a different controller path. |
 | `hook not installed: no IAT slot points at XInputSetState` | The host does not import that function the expected way. |
 | `overlay: the host took the meter's window instead of its own; restart the game` | The host drew the game into the meter's window. Restart the game. |
 | `disabled: enabled = off` | Set `enabled = on` in the ini. |
@@ -161,13 +167,14 @@ target\release\vm-harness.exe ..\target\release\rumble_meter.dll burst
 
 ```
 src/
-  lib.rs      DllMain, worker thread, start-up
-  config.rs   ini parsing and key names
-  hook.rs     IAT hook for XInputSetState
-  overlay.rs  layered window and GDI drawing
-  util.rs     paths, logging, timing
-harness/      test host for development
-docs/         screenshot
+  lib.rs        DllMain, worker thread, start-up
+  config.rs     ini parsing and key names
+  gameinput.rs  runtime GameInput device vtable hook (works without a pad)
+  hook.rs       XInputSetState IAT fallback hook
+  overlay.rs    layered window and GDI drawing
+  util.rs       paths, logging, timing
+harness/        test host for development
+docs/           screenshot
 ```
 
 ## License
